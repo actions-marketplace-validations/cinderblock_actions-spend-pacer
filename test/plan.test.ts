@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { matches, parseDuration } from "../src/match.ts";
-import { type DecideInput, decide } from "../src/plan.ts";
+import { type DecideInput, decide, key } from "../src/plan.ts";
 import type { PausedEntry, Workflow } from "../src/types.ts";
 
 const now = new Date("2026-11-11T03:00:00Z");
@@ -55,6 +55,12 @@ describe("decide: pausing", () => {
   test("include-dynamic opts dynamic workflows in", () => {
     const d = decide(base({ spend: 20, workflows: [dependabot], includeDynamic: true }));
     expect(d.toPause).toEqual([dependabot]);
+  });
+
+  test("workflows that ran only on self-hosted runners are never paused", () => {
+    const d = decide(base({ spend: 20, workflows: [ci, deploy], selfHosted: new Set([key("ops", 2)]) }));
+    expect(d.toPause).toEqual([ci]);
+    expect(d.skipped.map((s) => [s.workflow.id, s.reason])).toEqual([[2, "self-hosted runners only"]]);
   });
 
   test("exactly at the allowance is not over", () => {

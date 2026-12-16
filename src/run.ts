@@ -6,7 +6,7 @@ import { decide, key, type Decision } from "./plan.ts";
 import { type Outcome, namer, renderReport } from "./report.ts";
 import type { StateStore } from "./store.ts";
 import type { AllowanceConfig, Measure, Mode, OwnerType, PauseScope, PausedEntry, State } from "./types.ts";
-import { governedRepos, inventory, privateRepos, setEnabled } from "./workflows.ts";
+import { governedRepos, inventory, privateRepos, runsOnlySelfHosted, setEnabled } from "./workflows.ts";
 
 export interface Config {
   owner: string;
@@ -60,19 +60,36 @@ export async function run(cfg: Config, deps: Deps): Promise<RunResult> {
   const inv = await inventory(gh, cfg.owner, repos);
   log(`${repos.length} governed repos, ${inv.workflows.length} workflows, ${inv.failedRepos.size} unreadable`);
 
-  const decision = decide({
-    now,
-    owner: cfg.owner,
-    spend: spend.total,
-    allowance: a.amount,
-    headroom: cfg.headroom,
-    workflows: inv.workflows,
-    failedRepos: new Set(inv.failedRepos.keys()),
-    state,
-    allowList: cfg.allowList,
-    includeDynamic: cfg.includeDynamic,
-    spenders: cfg.pauseScope === "spenders" ? new Set(spend.activeRepos) : undefined,
-  });
+  const decideWith = (selfHosted?: ReadonlySet<string>) =>
+    decide({
+      now,
+      owner: cfg.owner,
+      spend: spend.total,
+      allowance: a.amount,
+      headroom: cfg.headroom,
+      workflows: inv.workflows,
+      failedRepos: new Set(inv.failedRepos.keys()),
+      state,
+      allowList: cfg.allowList,
+      includeDynamic: cfg.includeDynamic,
+      spenders: cfg.pauseScope === "spenders" ? new Set(spend.activeRepos) : undefined,
+      selfHosted,
+    });
+  let decision = decideWith();
+  // Billing data can't tell a self-hosted job from a hosted one, so before pausing, look at
+  // what each candidate actually ran on: one that ran only on self-hosted runners costs nothing.
+  if (decision.toPause.length) {
+    const since = `${a.year}-${String(a.month).padStart(2, "0")}-01`;
+    const selfHosted = new Set<string>();
+    for (const wf of decision.toPause) {
+      try {
+        if (await runsOnlySelfHosted(gh, cfg.owner, wf, since)) selfHosted.add(key(wf.repo, wf.id));
+      } catch (e) {
+        log(`Couldn't read the runs of a workflow; treating it as hosted: ${(e as Error).message}`);
+      }
+    }
+    if (selfHosted.size) decision = decideWith(selfHosted);
+  }
 
   const reportFor = (outcome?: Outcome, redact = cfg.redact) =>
     renderReport({

@@ -27,6 +27,11 @@ export interface DecideInput {
    * Actions minutes this month. The rest are skipped as "no spend this month".
    */
   spenders?: ReadonlySet<string>;
+  /**
+   * Workflows (by `key`) whose recent runs this month ran only on self-hosted runners,
+   * which GitHub doesn't bill. They are never paused.
+   */
+  selfHosted?: ReadonlySet<string>;
 }
 
 export interface Dropped {
@@ -36,7 +41,7 @@ export interface Dropped {
 
 export interface Skipped {
   workflow: Workflow;
-  reason: "allow-list" | "override" | "dynamic" | "not active" | "no spend this month";
+  reason: "allow-list" | "override" | "dynamic" | "not active" | "no spend this month" | "self-hosted runners only";
 }
 
 export interface Decision {
@@ -125,6 +130,7 @@ export function decide(input: DecideInput): Decision {
     else if (wf.state !== "active") skipped.push({ workflow: wf, reason: "not active" });
     else if (status === "over") {
       if (input.spenders && !input.spenders.has(wf.repo.toLowerCase())) skipped.push({ workflow: wf, reason: "no spend this month" });
+      else if (input.selfHosted?.has(key(wf.repo, wf.id))) skipped.push({ workflow: wf, reason: "self-hosted runners only" });
       else toPause.push(wf);
     }
   }

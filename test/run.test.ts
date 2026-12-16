@@ -13,7 +13,14 @@ interface FakeWf {
 }
 
 /** A tiny fake of the GitHub endpoints the pacer uses. */
-function fakeGitHub(opts: { spend: number; repos: Record<string, FakeWf[]>; failToggle?: number[]; usage?: object[] }) {
+function fakeGitHub(opts: {
+  spend: number;
+  repos: Record<string, FakeWf[]>;
+  failToggle?: number[];
+  usage?: object[];
+  /** Per workflow id: its runs this month, each a list of its jobs' runner labels. */
+  runs?: Record<number, string[][]>;
+}) {
   const calls: string[] = [];
   const fetchImpl = async (url: string, init: RequestInit) => {
     const u = new URL(url);
@@ -29,6 +36,16 @@ function fakeGitHub(opts: { spend: number; repos: Record<string, FakeWf[]>; fail
       });
     if (u.pathname === "/user/repos")
       return json(Object.keys(opts.repos).map((name) => ({ name, private: true, archived: false, owner: { login: "me" } })));
+    // Run ids are workflowId * 100 + index, so the jobs handler can find them again.
+    const wfRuns = /^\/repos\/me\/[^/]+\/actions\/workflows\/(\d+)\/runs$/.exec(u.pathname);
+    if (wfRuns)
+      return json({ workflow_runs: (opts.runs?.[Number(wfRuns[1])] ?? []).map((_, i) => ({ id: Number(wfRuns[1]) * 100 + i })) });
+    const runJobs = /^\/repos\/me\/[^/]+\/actions\/runs\/(\d+)\/jobs$/.exec(u.pathname);
+    if (runJobs) {
+      const id = Number(runJobs[1]);
+      const jobs = (opts.runs?.[Math.floor(id / 100)]?.[id % 100] ?? []).map((label) => ({ labels: [label] }));
+      return json({ total_count: jobs.length, jobs });
+    }
     const m = /^\/repos\/me\/([^/]+)\/actions\/workflows(?:\/(\d+)\/(enable|disable))?$/.exec(u.pathname);
     if (m) {
       const wfs = opts.repos[m[1]!];
@@ -171,6 +188,22 @@ describe("run", () => {
     expect(r.outcome?.paused.map((w) => w.repo)).toEqual(["app"]);
     expect(r.decision.skipped.map((s) => [s.workflow.repo, s.reason])).toEqual([["idle", "no spend this month"]]);
     expect(repos.idle[0]!.state).toBe("active");
+  });
+
+  test("a workflow whose runs this month were all on self-hosted runners is left alone", async () => {
+    const repos = {
+      app: [
+        { id: 1, path: ".github/workflows/ci.yml", name: "CI", state: "active" },
+        { id: 2, path: ".github/workflows/build.yml", name: "Build", state: "active" },
+        { id: 3, path: ".github/workflows/mixed.yml", name: "Mixed", state: "active" },
+      ],
+    };
+    const runs = { 1: [["ubuntu-latest"]], 2: [["self-hosted"], ["Self-Hosted"]], 3: [["self-hosted", "ubuntu-latest"]] };
+    const { gh } = fakeGitHub({ spend: 20, repos, runs });
+    const r = await run(cfg(), { gh, store: new MemoryStore(), now, log });
+    expect(r.outcome?.paused.map((w) => w.id)).toEqual([1, 3]);
+    expect(r.decision.skipped.map((s) => [s.workflow.id, s.reason])).toEqual([[2, "self-hosted runners only"]]);
+    expect(repos.app[1]!.state).toBe("active");
   });
 
   test("private state repo: issue shows real names, public summary stays redacted", async () => {
