@@ -367,8 +367,9 @@ Plus the header comment: "a dashboard tick" joins the ops-only runs.
       self-hosted-runner CI landed in a repo that is already a spender (Dependabot minutes),
       so the pacer would have paused it when over. Before pausing, it now reads up to 20 runs
       this month per candidate and skips one whose jobs all carried the `self-hosted` label.
-      Lands on master (the watchdog dogfoods `./`); no new tag yet, so `@v1` users don't
-      have it.
+      Released as v1.1.0 (yes 2026-12-16), `v1` moved to it; Gemini reviewed the notes.
+      https://github.com/cinderblock/actions-spend-pacer/releases/tag/v1.1.0 (Marketplace
+      lists v1.1.0).
 
 ## Open questions for the user
 
