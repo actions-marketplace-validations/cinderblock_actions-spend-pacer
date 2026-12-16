@@ -42,6 +42,10 @@ are free and artifact storage has its own quota, so neither counts.
   pauses whole workflows: by default every one in each governed repo that ran Actions
   minutes this month (`pause-scope: spenders`). `pause-scope: all` pauses repos with no
   spend too.
+- **Self-hosted workflows are left running.** GitHub's billing data doesn't say which
+  runner a job used, so before pausing a workflow the pacer reads the jobs of its runs
+  this month (up to 20). If every job ran on a `self-hosted` runner, the workflow costs
+  nothing and isn't paused. A workflow with no runs yet this month counts as hosted.
 - **GitHub-managed `dynamic/` workflows** (Dependabot, Copilot, code scanning) are skipped by
   default. Opt in with `include-dynamic: true`.
 

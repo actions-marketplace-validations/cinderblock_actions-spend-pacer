@@ -213,6 +213,10 @@ or (B) encrypted in the public issue with a key secret. Recommendation: A.
 
 ## Findings / gotchas
 
+- **Billing can't see runner type (2026-12-15):** usage items for self-hosted jobs and
+  Dependabot come through as SKU "Actions Linux" like hosted minutes, so "spender" means
+  "ran anything". The runner is only visible per job (`/actions/runs/{id}/jobs` → `labels`).
+
 - **Billing endpoint permission (verified in docs):** `GET /users/{u}/settings/billing/usage`
   and `/usage/summary` are under *User permissions → Plan: read*. Org equivalents are under
   *Organization permissions → Administration: read* (broader; document it). Source:
@@ -359,6 +363,13 @@ Plus the header comment: "a dashboard tick" joins the ops-only runs.
       draft release made. User step: publish the draft with the Marketplace box ticked.
       Not done: `gate-manager` appears once in plan history (not in the tree); removal needs a
       history rewrite, so left alone unless the user asks.
+- [x] Self-hosted workflows never paused (user yes 2026-12-15, "fix pacer"): a free
+      self-hosted-runner CI landed in a repo that is already a spender (Dependabot minutes),
+      so the pacer would have paused it when over. Before pausing, it now reads up to 20 runs
+      this month per candidate and skips one whose jobs all carried the `self-hosted` label.
+      Released as v1.1.0 (yes 2026-12-16), `v1` moved to it; Gemini reviewed the notes.
+      https://github.com/cinderblock/actions-spend-pacer/releases/tag/v1.1.0 (Marketplace
+      lists v1.1.0).
 
 ## Open questions for the user
 

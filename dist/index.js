@@ -18499,6 +18499,8 @@ function decide(input) {
     else if (status === "over") {
       if (input.spenders && !input.spenders.has(wf.repo.toLowerCase()))
         skipped.push({ workflow: wf, reason: "no spend this month" });
+      else if (input.selfHosted?.has(key(wf.repo, wf.id)))
+        skipped.push({ workflow: wf, reason: "self-hosted runners only" });
       else
         toPause.push(wf);
     }
@@ -18537,6 +18539,23 @@ async function inventory(gh, owner, repos, concurrency = 8) {
   workflows.sort((a, b) => a.repo.localeCompare(b.repo) || a.path.localeCompare(b.path));
   return { workflows, failedRepos };
 }
+async function runsOnlySelfHosted(gh, owner, wf, since, sample = 20) {
+  const base = `/repos/${owner}/${wf.repo}/actions`;
+  const runs = await gh.request("GET", `${base}/workflows/${wf.id}/runs?created=${encodeURIComponent(`>=${since}`)}&per_page=${sample}`);
+  let jobsSeen = 0;
+  for (const r of runs?.workflow_runs ?? []) {
+    const page = await gh.request("GET", `${base}/runs/${r.id}/jobs?filter=all&per_page=100`);
+    const jobs = page?.jobs ?? [];
+    if ((page?.total_count ?? jobs.length) > jobs.length)
+      return false;
+    for (const j of jobs) {
+      if (!(j.labels ?? []).some((l) => l.toLowerCase() === "self-hosted"))
+        return false;
+      jobsSeen++;
+    }
+  }
+  return jobsSeen > 0;
+}
 async function setEnabled(gh, owner, repo, id, enabled) {
   await gh.request("PUT", `/repos/${owner}/${repo}/actions/workflows/${id}/${enabled ? "enable" : "disable"}`);
 }
@@ -18553,7 +18572,7 @@ async function run(cfg, deps) {
   const repos = await governedRepos(gh, cfg.ownerType, cfg.owner, cfg.repos);
   const inv = await inventory(gh, cfg.owner, repos);
   log(`${repos.length} governed repos, ${inv.workflows.length} workflows, ${inv.failedRepos.size} unreadable`);
-  const decision = decide({
+  const decideWith = (selfHosted) => decide({
     now,
     owner: cfg.owner,
     spend: spend.total,
@@ -18564,8 +18583,24 @@ async function run(cfg, deps) {
     state,
     allowList: cfg.allowList,
     includeDynamic: cfg.includeDynamic,
-    spenders: cfg.pauseScope === "spenders" ? new Set(spend.activeRepos) : undefined
+    spenders: cfg.pauseScope === "spenders" ? new Set(spend.activeRepos) : undefined,
+    selfHosted
   });
+  let decision = decideWith();
+  if (decision.toPause.length) {
+    const since = `${a.year}-${String(a.month).padStart(2, "0")}-01`;
+    const selfHosted = new Set;
+    for (const wf of decision.toPause) {
+      try {
+        if (await runsOnlySelfHosted(gh, cfg.owner, wf, since))
+          selfHosted.add(key(wf.repo, wf.id));
+      } catch (e) {
+        log(`Couldn't read the runs of a workflow; treating it as hosted: ${e.message}`);
+      }
+    }
+    if (selfHosted.size)
+      decision = decideWith(selfHosted);
+  }
   const reportFor = (outcome, redact = cfg.redact) => renderReport({
     now,
     owner: cfg.owner,

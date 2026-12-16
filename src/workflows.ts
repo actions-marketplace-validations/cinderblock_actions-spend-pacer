@@ -72,6 +72,40 @@ export async function inventory(gh: GitHub, owner: string, repos: string[], conc
   return { workflows, failedRepos };
 }
 
+/**
+ * Whether a workflow's recent runs this month ran every job on self-hosted runners, which
+ * GitHub doesn't bill. Looks at the newest `sample` runs created on or after `since`
+ * (YYYY-MM-DD). False when there are no such runs, when any job ran on a GitHub-hosted
+ * runner, or when a run has more jobs than one page shows.
+ */
+export async function runsOnlySelfHosted(
+  gh: GitHub,
+  owner: string,
+  wf: Pick<Workflow, "repo" | "id">,
+  since: string,
+  sample = 20,
+): Promise<boolean> {
+  const base = `/repos/${owner}/${wf.repo}/actions`;
+  const runs = await gh.request<{ workflow_runs?: { id: number }[] }>(
+    "GET",
+    `${base}/workflows/${wf.id}/runs?created=${encodeURIComponent(`>=${since}`)}&per_page=${sample}`,
+  );
+  let jobsSeen = 0;
+  for (const r of runs?.workflow_runs ?? []) {
+    const page = await gh.request<{ total_count?: number; jobs?: { labels?: string[] }[] }>(
+      "GET",
+      `${base}/runs/${r.id}/jobs?filter=all&per_page=100`,
+    );
+    const jobs = page?.jobs ?? [];
+    if ((page?.total_count ?? jobs.length) > jobs.length) return false;
+    for (const j of jobs) {
+      if (!(j.labels ?? []).some((l) => l.toLowerCase() === "self-hosted")) return false;
+      jobsSeen++;
+    }
+  }
+  return jobsSeen > 0;
+}
+
 export async function setEnabled(gh: GitHub, owner: string, repo: string, id: number, enabled: boolean) {
   await gh.request("PUT", `/repos/${owner}/${repo}/actions/workflows/${id}/${enabled ? "enable" : "disable"}`);
 }
